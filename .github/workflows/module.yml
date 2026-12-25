@@ -200,11 +200,12 @@ jobs:
               ("both", f"build/dist/phDroid-{ver}-main-native-debug-syms.tar"),
           ]
           for var, tp in dbg_specs:
+              expected = {f"droid_lkm-{var}-{kmi}-debug.tar.gz" for kmi in all_kmis}
               with tarfile.open(tp, "r") as tf:
                   members = {m.name.lstrip("./") for m in tf.getmembers() if m.isfile()}
-                  for kmi in all_kmis:
-                      exp = f"droid_lkm-{var}-{kmi}-debug.tar.gz"
-                      assert exp in members, f"missing {exp} in {tp}"
+              assert members == expected, (
+                  f"member mismatch in {tp}: extra={sorted(members - expected)} missing={sorted(expected - members)}"
+              )
               print(f"VERIFIED {tp}")
           PY
           echo "standard=build/dist/phDroid-${ver}.zip" >> "$GITHUB_OUTPUT"
@@ -253,6 +254,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             build/dist/*.zip
             build/dist/phDroid-*-debug-syms.tar
