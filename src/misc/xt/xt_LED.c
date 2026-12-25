@@ -80,8 +80,13 @@ led_tg(struct sk_buff *skb, const struct xt_action_param *par)
 
 static __nocfi noinline void led_timeout_callback(struct timer_list *t)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+	struct xt_led_info_internal *ledinternal = timer_container_of(ledinternal, t,
+								      timer);
+#else
 	struct xt_led_info_internal *ledinternal = from_timer(ledinternal, t,
 							      timer);
+#endif
 
 	led_trigger_event_fn(&ledinternal->netfilter_led_trigger, LED_OFF);
 }

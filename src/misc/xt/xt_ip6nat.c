@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Ported from net/ipv6/netfilter/ip6table_nat.c (android16-6.12).
+ * Ported from net/ipv6/netfilter/ip6table_nat.c (Linux 5.10 - 6.18).
  *
  * Copyright (c) 2011 Patrick McHardy <kaber@trash.net>
  *
@@ -32,9 +32,13 @@ struct droid_lkm_xt_ip6nat_ksym {
 	typeof(&ip6t_register_table)		ip6t_register_table;
 	typeof(&ip6t_unregister_table_exit)	ip6t_unregister_table_exit;
 	typeof(&ip6t_do_table)			ip6t_do_table;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	struct net				*init_net;
+#else
 	typeof(&xt_find_table)			xt_find_table;
 	typeof(&xt_register_template)		xt_register_template;
 	typeof(&xt_unregister_template)		xt_unregister_template;
+#endif
 	typeof(&nf_nat_ipv6_register_fn)	nf_nat_ipv6_register_fn;
 	typeof(&nf_nat_ipv6_unregister_fn)	nf_nat_ipv6_unregister_fn;
 	typeof(&register_pernet_subsys)		register_pernet_subsys;
@@ -45,10 +49,18 @@ static struct droid_lkm_xt_ip6nat_ksym droid_lkm_xt_ip6nat_ks;
 
 struct ip6table_nat_pernet {
 	struct nf_hook_ops *nf_nat_ops;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	struct xt_table *table;
+#else
 	bool table_registered;
+#endif
 };
 
 static unsigned int ip6table_nat_net_id __read_mostly;
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+static int ip6table_nat_table_init(struct net *net);
+#endif
 
 static const struct xt_table nf_nat_ipv6_table = {
 	.name		= "nat",
@@ -58,6 +70,9 @@ static const struct xt_table nf_nat_ipv6_table = {
 			  (1 << NF_INET_LOCAL_IN),
 	.me		= THIS_MODULE,
 	.af		= NFPROTO_IPV6,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	.table_init	= ip6table_nat_table_init,
+#endif
 };
 
 static __nocfi noinline unsigned int
@@ -100,17 +115,20 @@ static const struct nf_hook_ops nf_nat_ipv6_ops[] = {
 
 static __nocfi noinline int ip6t_nat_register_lookups(struct net *net)
 {
-	struct ip6table_nat_pernet *xt_nat_net;
+	struct ip6table_nat_pernet *xt_nat_net = net_generic(net, ip6table_nat_net_id);
 	struct nf_hook_ops *ops;
 	struct xt_table *table;
 	unsigned int i;
 	int ret;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	table = xt_nat_net->table;
+#else
 	table = droid_lkm_xt_ip6nat_ks.xt_find_table(net, NFPROTO_IPV6, "nat");
+#endif
 	if (WARN_ON_ONCE(!table))
 		return -ENOENT;
 
-	xt_nat_net = net_generic(net, ip6table_nat_net_id);
 	ops = kmemdup(nf_nat_ipv6_ops, sizeof(nf_nat_ipv6_ops), GFP_KERNEL);
 	if (!ops)
 		return -ENOMEM;
@@ -151,12 +169,35 @@ static __nocfi noinline int ip6table_nat_table_init(struct net *net)
 {
 	struct ip6table_nat_pernet *xt_nat_net = net_generic(net, ip6table_nat_net_id);
 	struct ip6t_replace *repl;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	struct xt_table *table = NULL;
+#endif
 	int ret;
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	if (xt_nat_net->table)
+		return 0;
+#endif
 
 	repl = droid_lkm_xt_ip6nat_ks.ip6t_alloc_initial_table(&nf_nat_ipv6_table);
 	if (!repl)
 		return -ENOMEM;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	ret = droid_lkm_xt_ip6nat_ks.ip6t_register_table(net, &nf_nat_ipv6_table,
+							 repl, NULL, &table);
+	if (ret < 0) {
+		kfree(repl);
+		return ret;
+	}
+
+	xt_nat_net->table = table;
+	ret = ip6t_nat_register_lookups(net);
+	if (ret < 0) {
+		xt_nat_net->table = NULL;
+		droid_lkm_xt_ip6nat_ks.ip6t_unregister_table_exit(net, table);
+	}
+#else
 	ret = droid_lkm_xt_ip6nat_ks.ip6t_register_table(net, &nf_nat_ipv6_table,
 							 repl, NULL);
 	if (ret < 0) {
@@ -169,6 +210,7 @@ static __nocfi noinline int ip6table_nat_table_init(struct net *net)
 		droid_lkm_xt_ip6nat_ks.ip6t_unregister_table_exit(net, "nat");
 	else
 		xt_nat_net->table_registered = true;
+#endif
 
 	kfree(repl);
 	return ret;
@@ -183,12 +225,22 @@ static __nocfi noinline void ip6table_nat_net_exit(struct net *net)
 {
 	struct ip6table_nat_pernet *xt_nat_net = net_generic(net, ip6table_nat_net_id);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	struct xt_table *table = xt_nat_net->table;
+
+	if (!table)
+		return;
+
+	xt_nat_net->table = NULL;
+	droid_lkm_xt_ip6nat_ks.ip6t_unregister_table_exit(net, table);
+#else
 	/* Only tear down tables we registered so -EEXIST rollback never touches native nat. */
 	if (!xt_nat_net->table_registered)
 		return;
 
 	xt_nat_net->table_registered = false;
 	droid_lkm_xt_ip6nat_ks.ip6t_unregister_table_exit(net, "nat");
+#endif
 }
 
 static struct pernet_operations ip6table_nat_net_ops = {
@@ -208,9 +260,13 @@ static int droid_lkm_xt_ip6nat_resolve(void)
 		{ "ip6t_register_table",	(void **)&droid_lkm_xt_ip6nat_ks.ip6t_register_table },
 		{ "ip6t_unregister_table_exit",	(void **)&droid_lkm_xt_ip6nat_ks.ip6t_unregister_table_exit },
 		{ "ip6t_do_table",		(void **)&droid_lkm_xt_ip6nat_ks.ip6t_do_table },
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+		{ "init_net",			(void **)&droid_lkm_xt_ip6nat_ks.init_net },
+#else
 		{ "xt_find_table",		(void **)&droid_lkm_xt_ip6nat_ks.xt_find_table },
 		{ "xt_register_template",	(void **)&droid_lkm_xt_ip6nat_ks.xt_register_template },
 		{ "xt_unregister_template",	(void **)&droid_lkm_xt_ip6nat_ks.xt_unregister_template },
+#endif
 		{ "nf_nat_ipv6_register_fn",	(void **)&droid_lkm_xt_ip6nat_ks.nf_nat_ipv6_register_fn },
 		{ "nf_nat_ipv6_unregister_fn",	(void **)&droid_lkm_xt_ip6nat_ks.nf_nat_ipv6_unregister_fn },
 		{ "register_pernet_subsys",	(void **)&droid_lkm_xt_ip6nat_ks.register_pernet_subsys },
@@ -250,8 +306,12 @@ __nocfi noinline int droid_lkm_misc_xt_ip6nat_init(void)
 		return 1;
 	}
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	ret = ip6table_nat_table_init(droid_lkm_xt_ip6nat_ks.init_net);
+#else
 	ret = droid_lkm_xt_ip6nat_ks.xt_register_template(&nf_nat_ipv6_table,
 							  ip6table_nat_table_init);
+#endif
 	if (ret) {
 		droid_lkm_xt_ip6nat_ks.unregister_pernet_subsys(&ip6table_nat_net_ops);
 		if (ret == -EEXIST) {
@@ -260,9 +320,9 @@ __nocfi noinline int droid_lkm_misc_xt_ip6nat_init(void)
 					      "ip6table_nat");
 			return 1;
 		}
-		droid_lkm_misc_warn("xt ip6nat template register failed: %d\n", ret);
+		droid_lkm_misc_warn("xt ip6nat register failed: %d\n", ret);
 		droid_lkm_misc_report("xt/ip6nat", "unsupported",
-				      "template register failed");
+				      "table register failed");
 		return 1;
 	}
 
@@ -272,11 +332,16 @@ __nocfi noinline int droid_lkm_misc_xt_ip6nat_init(void)
 
 __nocfi noinline void droid_lkm_misc_xt_ip6nat_exit(void)
 {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0)
+	if (!droid_lkm_xt_ip6nat_ks.unregister_pernet_subsys)
+		return;
+#else
 	if (!droid_lkm_xt_ip6nat_ks.xt_unregister_template ||
 	    !droid_lkm_xt_ip6nat_ks.unregister_pernet_subsys)
 		return;
 
 	droid_lkm_xt_ip6nat_ks.xt_unregister_template(&nf_nat_ipv6_table);
+#endif
 	droid_lkm_xt_ip6nat_ks.unregister_pernet_subsys(&ip6table_nat_net_ops);
 	synchronize_rcu();
 }
