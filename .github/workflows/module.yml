@@ -166,9 +166,9 @@ jobs:
             ver=$(sed -n 's/^version=//p' module/module.prop | head -n 1 | tr -d '\r')
           fi
           gradle --no-daemon packageAllFlavors $args
-          tar -cf "build/dist/phDroid-${ver}-debug-syms.tar" -C build/debug-syms/standard .
-          tar -cf "build/dist/phDroid-${ver}-native-debug-syms.tar" -C build/debug-syms/native .
-          tar -cf "build/dist/phDroid-${ver}-main-native-debug-syms.tar" -C build/debug-syms/both .
+          tar -cf "build/dist/phDroid-debug-syms-${ver}-standard.tar" -C build/debug-syms/standard .
+          tar -cf "build/dist/phDroid-debug-syms-${ver}-native.tar" -C build/debug-syms/native .
+          tar -cf "build/dist/phDroid-debug-syms-${ver}-main-native.tar" -C build/debug-syms/both .
           ls -lh build/dist
           python3 - "$ver" <<'PY'
           import json, sys, tarfile, zipfile
@@ -195,9 +195,9 @@ jobs:
               "android14-6.1", "android15-6.6", "android16-6.12", "android17-6.18",
           ]
           dbg_specs = [
-              ("standard", f"build/dist/phDroid-{ver}-debug-syms.tar"),
-              ("native", f"build/dist/phDroid-{ver}-native-debug-syms.tar"),
-              ("both", f"build/dist/phDroid-{ver}-main-native-debug-syms.tar"),
+              ("standard", f"build/dist/phDroid-debug-syms-{ver}-standard.tar"),
+              ("native", f"build/dist/phDroid-debug-syms-{ver}-native.tar"),
+              ("both", f"build/dist/phDroid-debug-syms-{ver}-main-native.tar"),
           ]
           for var, tp in dbg_specs:
               expected = {f"droid_lkm-{var}-{kmi}-debug.tar.gz" for kmi in all_kmis}
@@ -211,9 +211,9 @@ jobs:
           echo "standard=build/dist/phDroid-${ver}.zip" >> "$GITHUB_OUTPUT"
           echo "native=build/dist/phDroid-${ver}-native.zip" >> "$GITHUB_OUTPUT"
           echo "main_native=build/dist/phDroid-${ver}-main-native.zip" >> "$GITHUB_OUTPUT"
-          echo "debug_standard=build/dist/phDroid-${ver}-debug-syms.tar" >> "$GITHUB_OUTPUT"
-          echo "debug_native=build/dist/phDroid-${ver}-native-debug-syms.tar" >> "$GITHUB_OUTPUT"
-          echo "debug_main_native=build/dist/phDroid-${ver}-main-native-debug-syms.tar" >> "$GITHUB_OUTPUT"
+          echo "debug_standard=build/dist/phDroid-debug-syms-${ver}-standard.tar" >> "$GITHUB_OUTPUT"
+          echo "debug_native=build/dist/phDroid-debug-syms-${ver}-native.tar" >> "$GITHUB_OUTPUT"
+          echo "debug_main_native=build/dist/phDroid-debug-syms-${ver}-main-native.tar" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -257,5 +257,5 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             build/dist/*.zip
-            build/dist/phDroid-*-debug-syms.tar
+            build/dist/phDroid-debug-syms-*.tar
           generate_release_notes: true
