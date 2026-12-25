@@ -138,11 +138,22 @@ jobs:
               echo "$var/$k: $(ls "$dst/$k" | tr '\n' ' ')"
             done
           }
+          collect_debug() {
+            local var=$1
+            local dst=$2
+            local d
+            mkdir -p "$dst"
+            for d in art/droid_lkm-debug-"$var"-*/; do
+              [ -d "$d" ] || { echo "missing debug artifacts for $var"; return 1; }
+              cp "$d"/*.tar.gz "$dst/"
+            done
+          }
           collect_variant standard out
           collect_variant native out-native
           collect_variant both out-both
-          mkdir -p build/debug-syms
-          cp art/droid_lkm-debug-*/*.tar.gz build/debug-syms/
+          collect_debug standard build/debug-syms/standard
+          collect_debug native build/debug-syms/native
+          collect_debug both build/debug-syms/both
 
       - name: Package all flavors
         id: pkg
@@ -155,10 +166,12 @@ jobs:
             ver=$(sed -n 's/^version=//p' module/module.prop | head -n 1 | tr -d '\r')
           fi
           gradle --no-daemon packageAllFlavors $args
-          tar -cf "build/dist/phDroid-${ver}-debug-syms.tar" -C build/debug-syms .
+          tar -cf "build/dist/phDroid-${ver}-debug-syms.tar" -C build/debug-syms/standard .
+          tar -cf "build/dist/phDroid-${ver}-native-debug-syms.tar" -C build/debug-syms/native .
+          tar -cf "build/dist/phDroid-${ver}-main-native-debug-syms.tar" -C build/debug-syms/both .
           ls -lh build/dist
           python3 - "$ver" <<'PY'
-          import json, sys, zipfile
+          import json, sys, tarfile, zipfile
           ver = sys.argv[1]
           zips = [
               f"build/dist/phDroid-{ver}.zip",
@@ -177,11 +190,29 @@ jobs:
                           assert f"bin/{kmi}/{mod}" in names, f"missing {mod} in {zp} {kmi}"
                           assert mod in mfiles, f"manifest missing {mod} in {zp} {kmi}"
               print(f"VERIFIED {zp}")
+          all_kmis = [
+              "android12-5.10", "android13-5.10", "android13-5.15", "android14-5.15",
+              "android14-6.1", "android15-6.6", "android16-6.12", "android17-6.18",
+          ]
+          dbg_specs = [
+              ("standard", f"build/dist/phDroid-{ver}-debug-syms.tar"),
+              ("native", f"build/dist/phDroid-{ver}-native-debug-syms.tar"),
+              ("both", f"build/dist/phDroid-{ver}-main-native-debug-syms.tar"),
+          ]
+          for var, tp in dbg_specs:
+              with tarfile.open(tp, "r") as tf:
+                  members = {m.name.lstrip("./") for m in tf.getmembers() if m.isfile()}
+                  for kmi in all_kmis:
+                      exp = f"droid_lkm-{var}-{kmi}-debug.tar.gz"
+                      assert exp in members, f"missing {exp} in {tp}"
+              print(f"VERIFIED {tp}")
           PY
           echo "standard=build/dist/phDroid-${ver}.zip" >> "$GITHUB_OUTPUT"
           echo "native=build/dist/phDroid-${ver}-native.zip" >> "$GITHUB_OUTPUT"
           echo "main_native=build/dist/phDroid-${ver}-main-native.zip" >> "$GITHUB_OUTPUT"
-          echo "debug_syms=build/dist/phDroid-${ver}-debug-syms.tar" >> "$GITHUB_OUTPUT"
+          echo "debug_standard=build/dist/phDroid-${ver}-debug-syms.tar" >> "$GITHUB_OUTPUT"
+          echo "debug_native=build/dist/phDroid-${ver}-native-debug-syms.tar" >> "$GITHUB_OUTPUT"
+          echo "debug_main_native=build/dist/phDroid-${ver}-main-native-debug-syms.tar" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -203,8 +234,20 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: phDroid-debug-syms
-          path: ${{ steps.pkg.outputs.debug_syms }}
+          name: phDroid-debug-syms-standard
+          path: ${{ steps.pkg.outputs.debug_standard }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phDroid-debug-syms-native
+          path: ${{ steps.pkg.outputs.debug_native }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phDroid-debug-syms-main-native
+          path: ${{ steps.pkg.outputs.debug_main_native }}
           if-no-files-found: error
 
       - uses: softprops/action-gh-release@v2
